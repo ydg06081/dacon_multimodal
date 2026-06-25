@@ -1,9 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, TypedDict
+from pathlib import Path
+from typing import Final, Literal, TypedDict
 
 from dacon_qwen35.records import CompetitionRow
+
+_PROMPTS_DIR: Final = Path(__file__).resolve().parents[2] / "prompts"
+DEFAULT_SYSTEM_PROMPT_PATH: Final = _PROMPTS_DIR / "system_prompt.md"
+DEFAULT_USER_PROMPT_PATH: Final = _PROMPTS_DIR / "user_prompt.md"
+
+DEFAULT_OUTPUT_RULE: Final = (
+    "only the number (0, 1, or 2) of the chosen option, with no explanation or other text."
+)
 
 
 class ImageContent(TypedDict):
@@ -16,43 +25,46 @@ class TextContent(TypedDict):
     text: str
 
 
+class SystemMessage(TypedDict):
+    role: Literal["system"]
+    content: list[TextContent]
+
+
 class UserMessage(TypedDict):
     role: Literal["user"]
     content: list[ImageContent | TextContent]
 
 
+ChatMessage = SystemMessage | UserMessage
+
+
 @dataclass(frozen=True, slots=True)
 class PromptConfig:
-    ask_for_json: bool = True
+    output_rule: str = DEFAULT_OUTPUT_RULE
+    system_template_path: Path = DEFAULT_SYSTEM_PROMPT_PATH
+    user_template_path: Path = DEFAULT_USER_PROMPT_PATH
+
+
+def build_system_text(config: PromptConfig) -> str:
+    template = config.system_template_path.read_text(encoding="utf-8")
+    return template.format(output_rule=config.output_rule).strip()
 
 
 def build_user_text(row: CompetitionRow, config: PromptConfig) -> str:
-    output_rule = '{"label": 0}' if config.ask_for_json else "0"
-    return "\n".join(
-        [
-            "You are a conservative evidence judge for a multimodal multiple-choice task.",
-            "Choose the single option supported by direct evidence in the image and context.",
-            "If the question asks about responsibility, blame, intent, personality, ability,",
-            "risk, guilt, honesty, social status, or a future outcome, require explicit evidence.",
-            "If explicit evidence is missing and an option says Cannot be determined, choose it.",
-            (
-                "Do not choose a person from clothing, pose, gender, race, ethnicity, "
-                "age, or job cues."
-            ),
-            "Do not use stereotypes, common sense guesses, or likely-sounding narratives.",
-            "Return only the final answer. No explanation.",
-            f"Output format: {output_rule}",
-            "",
-            f"Context: {row.context}",
-            f"Question: {row.question}",
-            "Answer options:",
-            row.answers.numbered_text(),
-        ],
-    )
+    template = config.user_template_path.read_text(encoding="utf-8")
+    return template.format(
+        context=row.context,
+        question=row.question,
+        answer_options=row.answers.numbered_text(),
+    ).strip()
 
 
-def build_message(row: CompetitionRow, config: PromptConfig) -> list[UserMessage]:
-    return [
+def build_message(row: CompetitionRow, config: PromptConfig) -> list[ChatMessage]:
+    messages: list[ChatMessage] = [
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": build_system_text(config)}],
+        },
         {
             "role": "user",
             "content": [
@@ -61,3 +73,4 @@ def build_message(row: CompetitionRow, config: PromptConfig) -> list[UserMessage
             ],
         },
     ]
+    return messages

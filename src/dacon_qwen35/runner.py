@@ -11,7 +11,7 @@ from PIL import Image
 from dacon_qwen35.errors import ModelConfigError
 from dacon_qwen35.io import Prediction
 from dacon_qwen35.parser import parse_generation
-from dacon_qwen35.prompt import PromptConfig, UserMessage, build_message
+from dacon_qwen35.prompt import ChatMessage, PromptConfig, build_message
 from dacon_qwen35.records import CompetitionRow
 
 if TYPE_CHECKING:
@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 class TensorLike(Protocol):
     @property
     def shape(self) -> tuple[int, ...]: ...
+
+    def __getitem__(self, index: object) -> TensorLike: ...
 
 
 class TensorBatch(Protocol):
@@ -32,10 +34,11 @@ class TensorBatch(Protocol):
 class QwenProcessor(Protocol):
     def apply_chat_template(
         self,
-        conversation: list[UserMessage],
+        conversation: list[ChatMessage],
         *,
         tokenize: Literal[False],
         add_generation_prompt: bool,
+        enable_thinking: bool,
     ) -> str: ...
 
     def __call__(
@@ -50,7 +53,7 @@ class QwenProcessor(Protocol):
 
 
 class QwenModel(Protocol):
-    def generate(self, **kwargs: TensorLike | int | bool) -> TensorLike: ...
+    def generate(self, **kwargs: TensorLike | float) -> TensorLike: ...
 
     def to(self, device: str) -> QwenModel: ...
 
@@ -60,8 +63,10 @@ class QwenModel(Protocol):
 @dataclass(frozen=True, slots=True)
 class GenerationConfig:
     max_new_tokens: int = 32
-    do_sample: bool = False
-    temperature: float | None = None
+    do_sample: bool = True
+    temperature: float | None = 0.7
+    top_p: float | None = 0.8
+    enable_thinking: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +112,7 @@ class QwenRunner:
     def predict(self, row: CompetitionRow) -> Prediction:
         start = perf_counter()
         raw_text = self._generate(row)
-        label = parse_generation(raw_text)
+        label = parse_generation(raw_text, row.answers)
         return Prediction(
             sample_id=row.sample_id,
             label=label,
@@ -121,6 +126,7 @@ class QwenRunner:
             message,
             tokenize=False,
             add_generation_prompt=True,
+            enable_thinking=self.generation_config.enable_thinking,
         )
         with Image.open(row.image_path) as image:
             rgb_image = image.convert("RGB")
@@ -129,17 +135,31 @@ class QwenRunner:
                 images=[rgb_image],
                 return_tensors="pt",
             ).to(self.device)
+        kwargs = _batch_to_kwargs(batch)
+        input_length = kwargs["input_ids"].shape[1]
         outputs = self.model.generate(
-            **_batch_to_kwargs(batch),
+            **kwargs,
             max_new_tokens=self.generation_config.max_new_tokens,
-            do_sample=self.generation_config.do_sample,
+            **sampling_kwargs(self.generation_config),
         )
-        decoded = self.processor.batch_decode(outputs, skip_special_tokens=True)
+        generated = outputs[:, input_length:]
+        decoded = self.processor.batch_decode(generated, skip_special_tokens=True)
         return decoded[0].strip()
 
 
 def _batch_to_kwargs(batch: TensorBatch) -> dict[str, TensorLike]:
     return dict(batch.items())
+
+
+def sampling_kwargs(config: GenerationConfig) -> dict[str, bool | float]:
+    if not config.do_sample:
+        return {"do_sample": False}
+    params: dict[str, bool | float] = {"do_sample": True}
+    if config.temperature is not None:
+        params["temperature"] = config.temperature
+    if config.top_p is not None:
+        params["top_p"] = config.top_p
+    return params
 
 
 def _resolve_dtype(dtype: str) -> torch.dtype:
