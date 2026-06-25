@@ -1,0 +1,14 @@
+{
+  "model_id": "Qwen/Qwen3.5-9B",
+  "local_model_path": "/models/Qwen3.5-9B",
+  "snapshot_revision_or_hash": "fill-after-download",
+  "license": "apache-2.0",
+  "public_release_date_evidence": "Official Qwen release note: Qwen3.5-9B available on Hugging Face Hub and ModelScope on 2026-03-02.",
+  "processor_class": "AutoProcessor",
+  "model_class": "Qwen3_5ForConditionalGeneration",
+  "supports_image_input": true,
+  "one_image_forward_pass_status": "pending-server-smoke",
+  "one_image_forward_pass_raw_output": "",
+  "one_image_forward_pass_parsed_label": null
+}
+

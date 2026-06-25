@@ -1,0 +1,11 @@
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+torchvision==0.21.0+cu124
+accelerate>=1.0
+pillow>=10
+pydantic>=2.8
+rich>=13
+safetensors>=0.4
+typer>=0.12
+git+https://github.com/huggingface/transformers.git@main
+
